@@ -142,11 +142,10 @@ RUN cp /tmp/hive-conf/* ${HIVE_HOME}/conf/ \
 ENV TRINO_VERSION=435 \
     TRINO_HOME=/opt/trino
 
-ADD https://repo1.maven.org/maven2/io/trino/trino-server/${TRINO_VERSION}/trino-server-${TRINO_VERSION}.tar.gz /tmp/trino.tgz
-RUN tar -xzf /tmp/trino.tgz -C /opt \
-    && mv /opt/trino-server-${TRINO_VERSION} ${TRINO_HOME} \
-    && rm /tmp/trino.tgz \
-    && mkdir -p /opt/trino/etc-template
+# The historical Maven archive redirects to a removed GitHub release asset.
+# Keep the same Trino version using its official container distribution.
+COPY --from=trinodb/trino:435 /usr/lib/trino/ /opt/trino/
+RUN mkdir -p /opt/trino/etc-template
 
 COPY datalabcontainer/dev/lakehouses/trino/etc/ /opt/trino/etc-template/
 
@@ -207,7 +206,10 @@ RUN echo "${MONGOSH_TGZ_SHA256}  /tmp/mongosh.tgz" | sha256sum -c - \
     && rm /tmp/mongosh.tgz
 
 # MinIO server binary (runs as an in-container service)
-RUN curl -fsSL "https://dl.min.io/server/minio/release/linux-amd64/minio" -o /usr/local/bin/minio \
+ARG MINIO_VERSION=RELEASE.2025-09-07T16-13-09Z
+ARG MINIO_SHA256=7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f
+RUN curl -fsSL "https://github.com/minio/minio/releases/download/${MINIO_VERSION}/minio.linux-amd64.${MINIO_VERSION}" -o /usr/local/bin/minio \
+    && echo "${MINIO_SHA256}  /usr/local/bin/minio" | sha256sum -c - \
     && chmod +x /usr/local/bin/minio
 
 ENV HUDI_VERSION=0.15.0 \
