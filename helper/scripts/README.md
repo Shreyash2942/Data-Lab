@@ -22,10 +22,27 @@ Launch the Data Lab container without Docker Compose. Run from the repo root; de
   chmod +x helper/scripts/run-standalone-interactive.sh
   ./helper/scripts/run-standalone-interactive.sh
   ```
-- PowerShell interactive (prompts for name and extra mounts; uses default image unless `-Image` is provided; default ports auto-mapped; extra ports optional via `-ExtraPorts`):
+- PowerShell interactive (builds `data-lab:latest` from this repo; prompts for name and extra mounts; automatically selects available host ports):
   ```powershell
   powershell -File .\helper\scripts\run-standalone-interactive.ps1
   ```
+- Build locally, create `datalab`, start all services, and check their HTTP endpoints:
+  ```powershell
+  powershell -File .\helper\scripts\run-standalone-interactive.ps1 -Name datalab -NonInteractive -StartServices -CheckUi
+  ```
+  Use `-SkipBuild` to reuse an already built local image. Explicitly pass
+  `-Image shreyash42/data-lab:latest` to pull the Docker Hub image instead.
+  Existing containers are preserved: reuse one with `docker start datalab`, or
+  stop and rename it before creating a replacement. Existing Kafka runtime data
+  is preserved as well.
+- Check the running container again using its actual host port bindings:
+  ```powershell
+  powershell -File .\helper\scripts\test-ui.ps1 -Name datalab -FailOnUnhealthy
+  ```
+  HTTP checks distinguish successful responses, required authentication, errors,
+  unpublished ports, and unreachable services. Spark's application UI is idle
+  until a Spark application runs. These checks verify HTTP reachability, not a
+  full browser login or every application feature.
 - PowerShell non-interactive:
   ```powershell
   powershell -File .\helper\scripts\run-standalone.ps1 -Name datalab
@@ -61,8 +78,8 @@ Launch the Data Lab container without Docker Compose. Run from the repo root; de
 - `run-standalone.sh` (bash): Stops/removes any existing container with the same name, then starts the Data Lab image detached with standard port bindings and workspace mounts. Allows only `data-lab:latest` or `shreyash42/data-lab:latest`; the Docker Hub tag is pulled before run. Env overrides: `NAME`, `IMAGE`, `EXTRA_PORTS`, `EXTRA_VOLUMES`.
 - `run-standalone.ps1` (PowerShell): Same behavior/flags as the bash version (`-Name`, `-Image`, `-ExtraPorts`, `-ExtraVolumes`). Allows only `data-lab:latest` or `shreyash42/data-lab:latest`; the Docker Hub tag is pulled before run. Lakehouse/UI ports are included by default; `-IncludeLakehousePorts` is retained only for backward compatibility.
 - `run-standalone-interactive.sh` (bash): Prompts for container name and any number of extra host-to-container bind mounts; default ports are always mapped. Allows only `data-lab:latest` or `shreyash42/data-lab:latest`; the Docker Hub tag is pulled before run. Pass `EXTRA_PORTS` if you want additional ports.
-- `run-standalone-interactive.ps1` (PowerShell): Prompts for container name and any number of extra host-to-container bind mounts; default ports are always mapped. Allows only `data-lab:latest` or `shreyash42/data-lab:latest`; the Docker Hub tag is pulled before run. Pass `-ExtraPorts` if you want additional ports. Uses the repo root (two levels up from `helper/scripts/`) for default mounts.
-- `build-and-run.ps1` (PowerShell): Builds the image (unless `-SkipBuild`), then runs a non-stackable container with standard ports and default repo mounts. Supports `-ExtraPorts` and `-ExtraVolumes`, validates host port conflicts before run, and now includes the lakehouse/UI ports by default.
+- `run-standalone-interactive.ps1` (PowerShell): Defaults to a local repo build and delegates to `build-and-run.ps1` for the full port list, automatic host port selection, and repo mounts. Supports `-NonInteractive`, `-SkipBuild`, `-StartServices`, and `-CheckUi`. An explicit Docker Hub image selection pulls that image instead.
+- `build-and-run.ps1` (PowerShell): Builds the image (unless `-SkipBuild`), then runs a non-stackable container with standard ports and default repo mounts. Supports `-ExtraPorts`, `-ExtraVolumes`, `-StartServices`, and `-CheckUi`; validates host port conflicts and includes lakehouse/UI and health exporter ports. Stops with an actionable error if the container name already exists, without deleting it or clearing Kafka data.
 - `copy-container.ps1` (PowerShell): Allows only `data-lab:latest` or `shreyash42/data-lab:latest`, and blocks image IDs/digests so copied containers do not start from dangling images. The Docker Hub tag is pulled before run unless `-SkipPull` is used for local testing. Full platform ports (core + lakehouse) auto-shift to the next free host port when needed to avoid conflicts.
 - `run-default.sh` (bash): Quick run with the standard port set, including Superset/Trino/MinIO host ports; allows only `data-lab:latest` or `shreyash42/data-lab:latest`.
 - `run-default.ps1` (PowerShell): Quick run equivalent for Windows with the same default port set; first arg is container name; allows only `data-lab:latest` or `shreyash42/data-lab:latest`.
@@ -154,7 +171,7 @@ The script will prompt for:
 
 ## Notes
 
-- Default image: `shreyash42/data-lab:latest`. Local development can explicitly use `data-lab:latest`.
+- PowerShell interactive/build defaults: local `data-lab:latest`. Other launchers still default to `shreyash42/data-lab:latest`.
 - Default ports published (dynamic host mapping): 8080, 4040, 9090, 18080, 9092, 9870, 8088, 9083, 10000, 10001, 9002, 8181, 8083, 8084, 8085, 8086, 8888, 8891, 5000, 3000, 9095, 3001, 5432, 27017, 6379, 8090, 8091, 9004, 9005.
 - Default mounts map repo folders (`datalabcontainer/app`, `datalabconfig/`, `datalabcontainer/runtime`, and all `stacks/*`) into `/home/datalab/...`.
 - On macOS/Linux: run the `chmod +x` commands once to make the bash scripts executable.
