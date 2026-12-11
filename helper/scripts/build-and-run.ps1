@@ -6,7 +6,9 @@ Param(
   [string[]]$ExtraPorts = @(),
   [string[]]$ExtraVolumes = @(),
   [switch]$SkipBuild,
-  [switch]$IncludeLakehousePorts
+  [switch]$IncludeLakehousePorts,
+  [switch]$StartServices,
+  [switch]$CheckUi
 )
 
 Set-StrictMode -Version Latest
@@ -33,6 +35,11 @@ function Get-HostPortFromMapping {
   Param([string]$Mapping)
   if ($Mapping -notmatch "^\d+:\d+$") {
     throw "Invalid port mapping '$Mapping'. Expected format 'host:container'."
+  }
+  foreach ($part in $Mapping.Split(":")) {
+    if ([long]$part -lt 1 -or [long]$part -gt 65535) {
+      throw "Invalid port mapping '$Mapping'. Ports must be between 1 and 65535."
+    }
   }
   return [int]($Mapping.Split(":")[0])
 }
@@ -92,6 +99,12 @@ function Get-FreeHostPort {
   throw "Could not find a free host port for preferred base $PreferredPort."
 }
 
+$existingNames = @(docker container ls -a --format "{{.Names}}")
+if ($LASTEXITCODE -ne 0) { throw "Cannot query Docker. Check Docker Desktop is running." }
+if ($existingNames -contains $Name) {
+  throw "Container '$Name' already exists. Use 'docker start $Name' to reuse it, or stop and rename it before creating a replacement. No container was removed."
+}
+
 # Build the image unless explicitly skipped.
 if (-not $SkipBuild) {
   Write-Host "Building image '$Image' from '$Dockerfile'..."
@@ -99,23 +112,21 @@ if (-not $SkipBuild) {
   if ($LASTEXITCODE -ne 0) {
     throw "docker build failed."
   }
+} else {
+  docker image inspect $Image 1>$null
+  if ($LASTEXITCODE -ne 0) { throw "Local image '$Image' is missing. Run without -SkipBuild first." }
 }
 
 $defaultPorts = @(
   "8080:8080", "4040:4040", "9090:9090", "18080:18080",
   "9092:9092", "9870:9870", "8088:8088", "9083:9083", "10000:10000",
   "10001:10001", "9002:9002", "8181:8181", "8083:8083", "8084:8084", "8085:8085", "8086:8086",
-  "8888:8888", "8891:8891", "5000:5000", "3000:3000", "9095:9095", "3001:3001",
+  "8888:8888", "8891:8891", "5000:5000", "3000:3000", "9095:9095", "3001:3001", "9105:9105",
   "5432:5432", "27017:27017", "6379:6379",
   "8090:8090", "8091:8091", "9004:9004", "9005:9005"
 )
 # Lakehouse ports are part of the default published set. Keep the switch for
 # backward compatibility with older invocations that passed it explicitly.
-
-$existingNames = @(docker container ls -a --format "{{.Names}}" 2>$null)
-if ($existingNames -contains $Name) {
-  docker rm -f $Name 2>$null | Out-Null
-}
 
 $resolvedDefaultPorts = @()
 $reservedPorts = @()
@@ -209,6 +220,8 @@ if ($LASTEXITCODE -ne 0) {
 
 $uiMapFile = "/home/datalab/runtime/ui-port-map.env"
 $uiMapScript = @"
+set -e
+mkdir -p /home/datalab/runtime
 cat > $uiMapFile <<'EOF'
 DATALAB_UI_HOST=localhost
 DATALAB_HOST_PORT_MAP=$hostPortMap
@@ -217,11 +230,11 @@ chmod 644 $uiMapFile || true
 "@
 $uiMapScript = $uiMapScript -replace "`r", ""
 docker exec $Name sh -lc $uiMapScript 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not save UI port mappings in '$Name'." }
 
 $bootstrapScript = @'
 set -e
-# New container should start from a clean Kafka metadata state.
-rm -rf /home/datalab/runtime/kafka/data/* /home/datalab/runtime/kafka/zookeeper-data/* 2>/dev/null || true
+# Preserve the repo's existing Kafka data when creating a container.
 bootstrap_paths=(
   /home/datalab/runtime/spark/events
   /home/datalab/runtime/spark/warehouse
@@ -283,6 +296,7 @@ done
 '@
 $bootstrapScript = $bootstrapScript -replace "`r", ""
 docker exec $Name bash -lc $bootstrapScript 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Workspace setup failed in '$Name'." }
 
 Write-Output "Container $Name started from $Image."
 Write-Output "Published ports:"
@@ -295,3 +309,17 @@ if ($normalizedExtraPorts.Count -gt 0) {
   }
 }
 Write-Output "Enter with: docker exec -it -w / $Name bash"
+if ($StartServices) {
+  Write-Host "Starting the full Data Lab platform..."
+  docker exec $Name bash /home/datalab/app/start --start-full-platform
+  $serviceExitCode = $LASTEXITCODE
+  if ($serviceExitCode -ne 0) {
+    Write-Warning "Service startup returned exit code $serviceExitCode. Check the service logs."
+  }
+}
+if ($CheckUi) {
+  & (Join-Path $PSScriptRoot "test-ui.ps1") -Name $Name
+}
+if ($StartServices -and $serviceExitCode -ne 0) {
+  throw "The container is running, but full platform startup failed."
+}
