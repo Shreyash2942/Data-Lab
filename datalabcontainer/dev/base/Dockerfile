@@ -65,7 +65,7 @@ ARG AIRFLOW_PYTHON_MAJOR_MINOR=3.10
 
 # Base tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip python3-venv python3-dev \
+    python3 python3-pip python3-venv python3-dev pipx \
     openjdk-11-jdk openjdk-17-jre-headless \
     libsnappy1v5 libzstd1 libsasl2-2 libkrb5-dev \
     curl wget git ca-certificates \
@@ -82,7 +82,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN ln -s /usr/bin/python3 /usr/bin/python || true
+RUN ln -sf /usr/bin/python3 /usr/bin/python \
+    && ln -sf /usr/bin/pip3 /usr/bin/pip \
+    && cat <<'EOF' >/usr/local/bin/py
+#!/usr/bin/env bash
+exec python "$@"
+EOF
+RUN chmod +x /usr/local/bin/py
 
 ENV JAVA11_HOME=/usr/lib/jvm/java-11-openjdk-amd64 \
     JAVA17_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
